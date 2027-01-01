@@ -11,6 +11,10 @@
     {
       "name": "Tailscale Funnel",
       "url": "https://n6vpvfp.levkoy-hue.ts.net"
+    },
+    {
+      "name": "DNS ديناميكي (baroua.duckdns.org) HTTPS",
+      "url": "https://baroua.duckdns.org:8443"
     }
   ]
 }
