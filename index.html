@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>الطلب من المقهى</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Tahoma,sans-serif;background:#f8fafc;color:#0f172a;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:18px}
+.c{max-width:420px;width:100%;text-align:center;background:#fff;border-radius:20px;padding:28px 20px;box-shadow:0 10px 30px rgba(15,23,42,.1)}
+h1{font-size:1.25em;margin:8px 0}.sp{width:46px;height:46px;border:5px solid #e2e8f0;border-top-color:#0f766e;border-radius:50%;margin:14px auto;animation:r 1s linear infinite}@keyframes r{to{transform:rotate(360deg)}}
+.b{display:block;margin:10px 0;padding:14px;border-radius:14px;font-weight:800;text-decoration:none;border:0;font-size:1em;width:100%;cursor:pointer}.g{background:#16a34a;color:#fff}.p{background:#0f766e;color:#fff}.x{background:#e2e8f0;color:#0f172a}
+small{color:#64748b}#err{display:none}
+</style></head><body>
+<div class="c"><div id="ld"><div class="sp"></div><h1 id="t">جاري الاتصال بالمقهى…</h1><small id="s">Connexion au café…</small></div>
+<div id="err"><div style="font-size:3em">📵</div><h1>الخدمة غير متاحة الآن</h1><p id="em">تعذّر الوصول إلى المقهى. حاول بعد قليل أو اتصل بنا مباشرة.</p><div id="ct"></div><button class="b x" onclick="go()">↻ إعادة المحاولة · Réessayer</button></div></div>
+<script data-ln="13" data-lc="64">
+'use strict';
+const PREF_MS=1500,TIMEOUT_MS=5000;
+let CFG=null;
+const $=id=>document.getElementById(id);
+const b64=s=>{s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a;};
+let PKEY=undefined;
+async function pkey(){if(PKEY!==undefined)return PKEY;PKEY=null;try{if(CFG&&CFG.pk&&crypto.subtle)PKEY=await crypto.subtle.importKey('raw',b64(CFG.pk),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);}catch(e){PKEY=null;}return PKEY;}
+async function okSig(sig,str){const k=await pkey();if(!k)return !(CFG&&CFG.pk);try{return await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},k,b64(sig),new TextEncoder().encode(str));}catch(e){return false;}}
+function probe(base,isIp){
+  return new Promise(res=>{
+    const ac=new AbortController(),t0=Date.now(),to=setTimeout(()=>ac.abort(),TIMEOUT_MS);
+    fetch(base.replace(/\/+$/,'')+'/api/cust/ping?t='+t0,{cache:'no-store',mode:'cors',signal:ac.signal}).then(r=>r.json()).then(async j=>{
+      if(!(j&&j.ok)){clearTimeout(to);return res(null);}
+      if(isIp&&CFG.cid){const n=Math.random().toString(36).slice(2)+t0;try{const r2=await fetch(base.replace(/\/+$/,'')+'/api/cust/ident?n='+n,{cache:'no-store',mode:'cors',signal:ac.signal}),k=await r2.json();if(!k||k.cid!==CFG.cid||!(await okSig(k.sig,'ident|'+k.cid+'|'+n))){clearTimeout(to);return res(null);}}catch(e){clearTimeout(to);return res(null);}}
+      clearTimeout(to);res({base,ms:Date.now()-t0});}).catch(()=>{clearTimeout(to);res(null);});
+  });
+}
+const okRec=async r=>{
+  if(!r||typeof r!=='object'||!/^\d{1,3}(\.\d{1,3}){3}$/.test(String(r.ip))||!(+r.port>=1&&+r.port<=65535))return false;
+  if(CFG.cid&&r.cid&&r.cid!==CFG.cid)return false;
+  if(CFG.pk&&r.sig&&!(await okSig(r.sig,['v1',r.ip,r.port,r.ts,(r.lan||[]).join(','),r.cid].join('|'))))return false;
+  return true;};
+const jget=(u,ms)=>{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),ms||4000);return fetch(u,{cache:'no-store',signal:ac.signal}).then(r=>r.ok?r.json():null).then(j=>{clearTimeout(to);return j;}).catch(()=>{clearTimeout(to);return null;});};
+async function boardLinks(){
+  const srcs=[jget('ip.json?t='+Date.now())];
+  (Array.isArray(CFG.boards)?CFG.boards:[]).forEach(b=>{const u=String(b.d||'').replace(/\/+$/,'')+'/public/'+encodeURIComponent(b.c||'')+'.json';if(/^https:\/\//i.test(u))srcs.push(jget(u));});
+  try{const s=JSON.parse(localStorage.getItem('gw.ep')||'null');if(s)srcs.push(Promise.resolve(s));}catch(e){}
+  const rs=await Promise.all(srcs);let best=null;
+  for(const r of rs){if(!(await okRec(r)))continue;if(!best||+r.ts>+best.ts)best=r;}
+  return best?[{name:'IP',url:'https://'+best.ip+':'+best.port,ip:true}]:[];
+}
+async function learnEp(base){
+  try{const j=await jget(base.replace(/\/+$/,'')+'/api/cust/ep',3500);const r=j&&j.ok&&j.rec;if(r&&(await okRec(r)))localStorage.setItem('gw.ep',JSON.stringify(r));}catch(e){}
+}
+async function pick(links){
+  const ps=links.map((l,i)=>probe(l.url,!!l.ip).then(r=>r&&Object.assign(r,{i,isIp:!!l.ip})));
+  if(!ps.length)return null;
+  const p0=await Promise.race([ps[0],new Promise(r=>setTimeout(()=>r('t'),PREF_MS))]);
+  if(p0&&p0!=='t')return p0;
+  return new Promise(res=>{let left=ps.length;ps.forEach(p=>p.then(r=>{left--;if(r)res(r);else if(left===0)res(null);}));});
+}
+async function go(){
+  $('ld').style.display='block';$('err').style.display='none';
+  try{if(!CFG){const r=await fetch('links.json?'+Date.now(),{cache:'no-store'});CFG=await r.json();}}catch(e){CFG={links:[]};}
+  const okU=u=>/^https:\/\//i.test(u)||(location.protocol==='http:'&&/^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(u));
+  let links=(CFG.links||[]).filter(l=>l&&okU(String(l.url||'')));
+  const ipm=CFG.ip==='first'||CFG.ip==='only'?CFG.ip:'last';
+  try{if(CFG.ip!=='off'){const il=await boardLinks();if(ipm==='only')links=il;else if(ipm==='first')links=il.concat(links);else links=links.concat(il);}}catch(e){}
+  const w=await pick(links);
+  if(w){
+    let q=location.search;if(!q)q='?m=out';
+    try{localStorage.setItem('gw.last',w.base);}catch(e){}
+    if(!w.isIp){try{await Promise.race([learnEp(w.base),new Promise(r=>setTimeout(r,1200))]);}catch(e){}}
+    location.replace(w.base.replace(/\/+$/,'')+'/menu'+q+location.hash);return;
+  }
+  $('ld').style.display='none';$('err').style.display='block';
+  if(CFG.msg)$('em').textContent=CFG.msg;
+  let h='';
+  if(CFG.phone)h+='<a class="b p" href="tel:'+String(CFG.phone).replace(/[^+\d]/g,'')+'">📞 '+String(CFG.phone).replace(/[<>&"]/g,'')+'</a>';
+  if(CFG.wa)h+='<a class="b g" href="https://wa.me/'+String(CFG.wa).replace(/\D/g,'')+'">WhatsApp</a>';
+  $('ct').innerHTML=h;
+}
+go();
+</script></body></html>
